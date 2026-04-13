@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <title>청소 시간 타이머</title>
+    
+    <!-- React, ReactDOM, Babel 라이브러리 -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- localForage (데이터 저장용) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/localforage/1.10.0/localforage.min.js"></script>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 폰트 스타일 -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Jua&display=swap');
+        body { font-family: 'Jua', sans-serif; margin: 0; padding: 0; }
+        @keyframes fadeInUp {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fade-in-up { animation: fadeInUp 0.5s ease-out forwards; }
+        
+        /* 유튜브 플레이어 숨김 - 유튜브 정책상 크기가 0이거나 display:none이면 재생을 막으므로 
+           크기를 할당한 뒤 화면 밖으로 멀리 보내버립니다. */
+        #youtube-player-container { 
+            position: absolute; 
+            top: -9999px; 
+            left: -9999px; 
+            width: 300px; 
+            height: 300px; 
+            opacity: 0.01;
+            overflow: hidden;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // SVG 아이콘
+        const Play = ({ className }) => <svg viewBox="0 0 24 24" fill="currentColor" className={className}><path d="M8 5v14l11-7z"/></svg>;
+        const Pause = ({ className }) => <svg viewBox="0 0 24 24" fill="currentColor" className={className}><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>;
+        const SkipForward = ({ className }) => <svg viewBox="0 0 24 24" fill="currentColor" className={className}><path d="M4 18l8.5-6L4 6v12zm9-12v12l8.5-6L13 6z"/></svg>;
+        const SkipBack = ({ className }) => <svg viewBox="0 0 24 24" fill="currentColor" className={className}><path d="M11 18V6l-8.5 6 8.5 6zm.5-6l8.5 6V6l-8.5 6z"/></svg>;
+        const RefreshCw = ({ className }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>;
+        const CheckCircle2 = ({ className }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"/><path d="m9 12 2 2 4-4"/></svg>;
+        const Star = ({ className }) => <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>;
+        const Maximize = ({ className }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>;
+        const Minimize = ({ className }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>;
+        const Music = ({ className }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>;
+        const YoutubeIcon = ({ className }) => <svg viewBox="0 0 24 24" fill="currentColor" className={className}><path d="M21.582 6.186a2.618 2.618 0 0 0-1.841-1.854C18.118 3.9 12 3.9 12 3.9s-6.118 0-7.741.432a2.618 2.618 0 0 0-1.841 1.854C2 7.828 2 12 2 12s0 4.172.418 5.814a2.618 2.618 0 0 0 1.841 1.854C5.882 20.1 12 20.1 12 20.1s6.118 0 7.741-.432a2.618 2.618 0 0 0 1.841-1.854C22 16.172 22 12 22 12s0-4.172-.418-5.814zM9.99 15.45V8.55L15.993 12 9.99 15.45z"/></svg>;
+        const SearchIcon = ({ className }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>;
+        const HomeIcon = ({ className }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>;
+
+        const steps = [
+          { title: "책상 위, 서랍 정리하기", time: 50, emoji: "📚✨" },
+          { title: "책상 살짝 밀고, 창문 열기", time: 50, emoji: "☀️💨" },
+          { title: "청소 도구 챙겨오기", time: 30, emoji: "🏃💨" },
+          { title: "책상 아래, 교실 꼼꼼히 쓸기", time: 180, emoji: "♻️✨" },
+          { title: "책상 맞추고 청소 도구 정리하기", time: 120, emoji: "🎒📦" },
+          { title: "손 씻고 급식 줄서기", time: 180, emoji: "💦🍱" }
+        ];
+
+        const bgColors = ['bg-pink-100', 'bg-orange-100', 'bg-yellow-100', 'bg-green-100', 'bg-blue-100', 'bg-purple-100'];
+
+        // 유튜브 URL에서 ID 추출 정규식
+        function extractYouTubeId(url) {
+            const regExp = /^.*(youtu\.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=|shorts\/)([^#&?]*).*/;
+            const match = url.match(regExp);
+            return (match && match[2].length === 11) ? match[2] : null;
+        }
+
+        // 유튜브 검색 API 함수
+        const searchYouTube = async (query) => {
+            const apiKey = "";
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+            const promptText = `사용자가 다음 검색어로 유튜브 음악을 검색했습니다: "${query}". 이 검색어와 가장 관련성 높고 인기 있는 유튜브 영상 4개를 찾아주세요. 반드시 각 영상의 '제목'과 11자리 '유튜브 videoId'를 정확하게 제공해야 합니다.`;
+            
+            const payload = {
+                contents: [{ parts: [{ text: promptText }] }],
+                tools: [{ google_search: {} }],
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: {
+                        type: "OBJECT",
+                        properties: {
+                            results: {
+                                type: "ARRAY",
+                                items: {
+                                    type: "OBJECT",
+                                    properties: {
+                                        title: { type: "STRING" },
+                                        videoId: { type: "STRING" }
+                                    },
+                                    required: ["title", "videoId"]
+                                }
+                            }
+                        },
+                        required: ["results"]
+                    }
+                }
+            };
+
+            const maxRetries = 5;
+            const delays = [1000, 2000, 4000, 8000, 16000];
+            
+            for (let i = 0; i < maxRetries; i++) {
+                try {
+                    const response = await fetch(url, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(payload)
+                    });
+                    const data = await response.json();
+                    
+                    if (!response.ok) {
+                        throw new Error(data.error?.message || "API Error");
+                    }
+                    
+                    const textResult = data.candidates?.[0]?.content?.parts?.[0]?.text;
+                    if (textResult) {
+                        const parsed = JSON.parse(textResult);
+                        return parsed.results || [];
+                    }
+                    return [];
+                } catch (error) {
+                    if (i === maxRetries - 1) throw error;
+                    await new Promise(res => setTimeout(res, delays[i]));
+                }
+            }
+        };
+
+        function App() {
+          const [started, setStarted] = useState(false);
+          const [currentStep, setCurrentStep] = useState(0);
+          const [timeLeft, setTimeLeft] = useState(steps[0].time);
+          const [isPaused, setIsPaused] = useState(false);
+          const [isFullscreen, setIsFullscreen] = useState(false);
+          const [userInteracted, setUserInteracted] = useState(false);
+          
+          // 실시간 날짜/시간 상태
+          const [currentTime, setCurrentTime] = useState(new Date());
+
+          // 음악 관련 상태
+          const [musicMode, setMusicMode] = useState('default');
+          const [audioSrc, setAudioSrc] = useState("bgm.mp3");
+          const [musicName, setMusicName] = useState("");
+          const [youtubeSearchInput, setYoutubeSearchInput] = useState("");
+          const [youtubeId, setYoutubeId] = useState("");
+          const [ytApiReady, setYtApiReady] = useState(false);
+          
+          // 검색 관련 상태
+          const [isSearching, setIsSearching] = useState(false);
+          const [searchResults, setSearchResults] = useState([]);
+          
+          const audioRef = useRef(null);
+          const wakeLockRef = useRef(null);
+          const fileInputRef = useRef(null);
+          const ytPlayerRef = useRef(null);
+          
+          const playbackStateRef = useRef({ started: false, isPaused: false, currentStep: 0, userInteracted: false });
+
+          useEffect(() => {
+            playbackStateRef.current = { started, isPaused, currentStep, userInteracted };
+          }, [started, isPaused, currentStep, userInteracted]);
+
+          // 현재 시각 업데이트 (1초마다)
+          useEffect(() => {
+            const clockTimer = setInterval(() => setCurrentTime(new Date()), 1000);
+            return () => clearInterval(clockTimer);
+          }, []);
+
+          // 화면 클릭 감지 (자동 재생 권한 획득용)
+          useEffect(() => {
+            const handleInteraction = () => {
+                setUserInteracted(true);
+                window.removeEventListener('click', handleInteraction);
+                window.removeEventListener('touchstart', handleInteraction);
+            };
+            window.addEventListener('click', handleInteraction);
+            window.addEventListener('touchstart', handleInteraction);
+
+            return () => {
+                window.removeEventListener('click', handleInteraction);
+                window.removeEventListener('touchstart', handleInteraction);
+            };
+          }, []);
+
+          // === 12시 정각 자동 시작 로직 ===
+          useEffect(() => {
+            const checkTimeInterval = setInterval(() => {
+                const now = new Date();
+                const hours = now.getHours();
+                const minutes = now.getMinutes();
+                const seconds = now.getSeconds();
+
+                if (hours === 12 && minutes === 0 && seconds === 0 && !playbackStateRef.current.started) {
+                    if (playbackStateRef.current.userInteracted) {
+                        setStarted(true);
+                    } else {
+                        alert("낮 12시가 되었습니다!\n화면을 한 번 클릭해야 청소 음악이 자동 시작됩니다.");
+                    }
+                }
+            }, 1000);
+            return () => clearInterval(checkTimeInterval);
+          }, []);
+
+          // 1. 초기 로딩 시: 저장된 음악 설정 불러오기 및 유튜브 API 로드
+          useEffect(() => {
+            localforage.getItem('savedBgmData').then((savedData) => {
+              if (savedData) {
+                if (savedData.type === 'file' && savedData.blob) {
+                  const fileUrl = URL.createObjectURL(savedData.blob);
+                  setAudioSrc(fileUrl);
+                  setMusicMode('file');
+                  setMusicName(savedData.name || "나만의 음악");
+                } else if (savedData.type === 'youtube' && savedData.id) {
+                  setYoutubeId(savedData.id);
+                  setMusicMode('youtube');
+                  setMusicName(savedData.title || "유튜브 배경음악");
+                }
+              }
+            }).catch(err => console.error("음악 불러오기 실패:", err));
+
+            if (!window.YT) {
+                const tag = document.createElement('script');
+                tag.src = "https://www.youtube.com/iframe_api";
+                const firstScriptTag = document.getElementsByTagName('script')[0];
+                firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+                window.onYouTubeIframeAPIReady = () => {
+                    setYtApiReady(true);
+                };
+            } else {
+                setYtApiReady(true);
+            }
+          }, []);
+
+          // 음악 초기화 함수
+          const handleResetMusic = () => {
+            localforage.removeItem('savedBgmData').then(() => {
+              setAudioSrc("bgm.mp3");
+              setMusicMode('default');
+              setMusicName("");
+              setYoutubeId("");
+              if (ytPlayerRef.current && typeof ytPlayerRef.current.pauseVideo === 'function') {
+                  ytPlayerRef.current.pauseVideo();
+              }
+            });
+          };
+
+          // 2. 유튜브 플레이어 초기화
+          useEffect(() => {
+            if (musicMode === 'youtube' && ytApiReady && youtubeId) {
+                if (ytPlayerRef.current && typeof ytPlayerRef.current.loadVideoById === 'function') {
+                    ytPlayerRef.current.loadVideoById(youtubeId);
+                } else {
+                    ytPlayerRef.current = new window.YT.Player('youtube-player', {
+                        height: '300',
+                        width: '300',
+                        videoId: youtubeId,
+                        playerVars: {
+                            'autoplay': 0, 'controls': 0, 'loop': 1, 'playlist': youtubeId, 'origin': window.location.origin
+                        },
+                        events: {
+                            'onStateChange': (event) => {
+                                const { started: currStarted, isPaused: currPaused, currentStep: currStep } = playbackStateRef.current;
+                                if (event.data === 0 && currStarted && !currPaused && currStep < steps.length) {
+                                    event.target.seekTo(0);
+                                    event.target.playVideo();
+                                }
+                            },
+                            'onError': (event) => {
+                                if (event.data === 150 || event.data === 101) {
+                                    alert("이 영상은 저작권 정책으로 인해 외부에서 재생할 수 없습니다. 검색을 통해 다른 곡을 찾아주세요!");
+                                    handleResetMusic();
+                                }
+                            }
+                        }
+                    });
+                }
+            }
+          }, [musicMode, ytApiReady, youtubeId]);
+
+          // MP3 파일 업로드
+          const handleFileUpload = (e) => {
+            const file = e.target.files[0];
+            if (file) {
+              localforage.setItem('savedBgmData', { type: 'file', blob: file, name: file.name }).then(() => {
+                const fileUrl = URL.createObjectURL(file);
+                setAudioSrc(fileUrl);
+                setMusicMode('file');
+                setMusicName(file.name);
+                if (ytPlayerRef.current && typeof ytPlayerRef.current.pauseVideo === 'function') ytPlayerRef.current.pauseVideo();
+              });
+            }
+          };
+
+          // 선택한 유튜브 곡 적용 함수
+          const applyYoutubeMusic = (id, title) => {
+            localforage.setItem('savedBgmData', { type: 'youtube', id: id, title: title }).then(() => {
+                setYoutubeId(id);
+                setMusicMode('youtube');
+                setMusicName(title);
+                setYoutubeSearchInput("");
+                setSearchResults([]);
+                if (audioRef.current) audioRef.current.pause();
+            });
+          };
+
+          // 유튜브 검색 및 링크 처리
+          const handleYoutubeSubmit = async () => {
+            if (!youtubeSearchInput.trim()) return;
+            const extractedId = extractYouTubeId(youtubeSearchInput);
+            if (extractedId) {
+                applyYoutubeMusic(extractedId, "선택한 유튜브 배경음악");
+            } else {
+                setIsSearching(true);
+                setSearchResults([]);
+                try {
+                    const results = await searchYouTube(youtubeSearchInput);
+                    if (results && results.length > 0) {
+                        setSearchResults(results);
+                    } else {
+                        alert("검색 결과가 없습니다. 다시 검색하거나 유튜브 링크를 직접 복사해서 붙여넣어주세요.");
+                    }
+                } catch (error) {
+                    console.error("검색 오류:", error);
+                    alert("검색을 가져오는 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.");
+                } finally {
+                    setIsSearching(false);
+                }
+            }
+          };
+
+          // 화면 꺼짐 방지
+          useEffect(() => {
+            const requestWakeLock = async () => {
+              if ('wakeLock' in navigator) wakeLockRef.current = await navigator.wakeLock.request('screen');
+            };
+            const releaseWakeLock = async () => {
+              if (wakeLockRef.current) { await wakeLockRef.current.release(); wakeLockRef.current = null; }
+            };
+            if (started && !isPaused) requestWakeLock(); else releaseWakeLock();
+            return () => { releaseWakeLock(); };
+          }, [started, isPaused]);
+
+          // 타이머 & 전체화면 로직
+          useEffect(() => {
+            const handleFullscreenChange = () => setIsFullscreen(!!document.fullscreenElement);
+            document.addEventListener('fullscreenchange', handleFullscreenChange);
+            return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+          }, []);
+
+          useEffect(() => {
+            if (!started || isPaused || currentStep >= steps.length) return;
+            const timer = setInterval(() => {
+              setTimeLeft(prev => {
+                if (prev <= 1) {
+                  if ('vibrate' in navigator) navigator.vibrate([200, 100, 200]);
+                  handleNext();
+                  return 0;
+                }
+                return prev - 1;
+              });
+            }, 1000);
+            return () => clearInterval(timer);
+          }, [started, isPaused, currentStep]);
+
+          // 음악 재생/정지 동기화
+          useEffect(() => {
+            const isPlayingCondition = started && !isPaused && currentStep < steps.length;
+            if (musicMode === 'default' || musicMode === 'file') {
+                if (audioRef.current) {
+                    if (isPlayingCondition) {
+                        if (audioRef.current.paused) audioRef.current.play().catch(() => {});
+                    } else {
+                        if (!audioRef.current.paused) audioRef.current.pause();
+                    }
+                }
+            } 
+            else if (musicMode === 'youtube' && ytPlayerRef.current && typeof ytPlayerRef.current.getPlayerState === 'function') {
+                try {
+                    const state = ytPlayerRef.current.getPlayerState();
+                    if (isPlayingCondition) {
+                        if (state === 0) ytPlayerRef.current.seekTo(0);
+                        if (state !== 1 && state !== 3) ytPlayerRef.current.playVideo();
+                    } else {
+                        if (state === 1 || state === 3) ytPlayerRef.current.pauseVideo();
+                    }
+                } catch (e) {}
+            }
+          }, [started, isPaused, currentStep, musicMode]);
+
+          const handleNext = () => {
+            if (currentStep < steps.length) {
+              const nextStep = currentStep + 1;
+              setCurrentStep(nextStep);
+              if (nextStep < steps.length) setTimeLeft(steps[nextStep].time);
+            }
+          };
+          const handlePrev = () => {
+            if (currentStep > 0) {
+              const prevStep = currentStep - 1;
+              setCurrentStep(prevStep);
+              setTimeLeft(steps[prevStep].time);
+            }
+          };
+          
+          // 처음(홈)으로 되돌아가기
+          const handleRestart = () => {
+            setStarted(false);
+            setCurrentStep(0);
+            setTimeLeft(steps[0].time);
+            setIsPaused(false);
+            if(audioRef.current) audioRef.current.currentTime = 0;
+            if (ytPlayerRef.current && typeof ytPlayerRef.current.seekTo === 'function') ytPlayerRef.current.seekTo(0);
+          };
+
+          const toggleFullscreen = () => {
+            if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+            else if (document.exitFullscreen) document.exitFullscreen();
+          };
+
+          const formatTime = (seconds) => {
+            const m = Math.floor(seconds / 60);
+            const s = seconds % 60;
+            return `${m}:${s < 10 ? '0' : ''}${s}`;
+          };
+
+          // 시계 표시용 문자열 생성
+          const daysOfWeek = ['일', '월', '화', '수', '목', '금', '토'];
+          const dateStr = `${currentTime.getFullYear()}년 ${currentTime.getMonth() + 1}월 ${currentTime.getDate()}일 (${daysOfWeek[currentTime.getDay()]}요일)`;
+          const timeStr = currentTime.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+          const currentBgColor = currentStep < steps.length ? bgColors[currentStep % bgColors.length] : 'bg-green-100';
+
+          return (
+            <div className={`min-h-screen flex flex-col items-center justify-center transition-colors duration-1000 ${currentBgColor} p-4 relative`}>
+              
+              {/* 12시 자동 시작 안내 띠 */}
+              {!started && !userInteracted && (
+                <div className="fixed top-0 left-0 w-full bg-red-500 text-white text-center py-2 z-[100] text-sm md:text-base animate-pulse cursor-pointer shadow-md">
+                    ⚠️ 12시 자동 시작을 위해 화면 아무 곳이나 한 번 클릭해주세요!
+                </div>
+              )}
+
+              {/* 좌측 상단: 현재 시계 */}
+              <div className="absolute top-4 left-4 md:top-6 md:left-6 bg-white/60 backdrop-blur-md px-4 py-2 rounded-2xl shadow-sm text-gray-700 text-center z-50">
+                  <div className="text-xs md:text-sm text-gray-500">{dateStr}</div>
+                  <div className="text-lg md:text-2xl font-bold">{timeStr}</div>
+              </div>
+
+              {/* 우측 상단: 컨트롤 버튼 영역 */}
+              <div className="absolute top-4 right-4 md:top-6 md:right-6 flex items-center gap-3 z-50">
+                  {started && (
+                      <button 
+                          onClick={handleRestart} 
+                          className="p-3 bg-white/60 hover:bg-white/90 rounded-full shadow-sm transition-all"
+                          title="홈(처음)으로"
+                      >
+                          <HomeIcon className="w-6 h-6 text-gray-700" />
+                      </button>
+                  )}
+                  <button 
+                      onClick={toggleFullscreen} 
+                      className="p-3 bg-white/60 hover:bg-white/90 rounded-full shadow-sm transition-all"
+                      title="전체화면"
+                  >
+                      {isFullscreen ? <Minimize className="w-6 h-6 text-gray-700" /> : <Maximize className="w-6 h-6 text-gray-700" />}
+                  </button>
+              </div>
+
+              {/* 보이지 않는 오디오 / 유튜브 플레이어 */}
+              <audio ref={audioRef} src={audioSrc} loop />
+              <div id="youtube-player-container"><div id="youtube-player"></div></div>
+
+              {/* --- 시작(홈) 화면 --- */}
+              {!started && (
+                <div className="bg-white/90 backdrop-blur-md rounded-[3rem] p-8 md:p-12 shadow-2xl text-center max-w-2xl w-full border-4 border-white mt-16 md:mt-0">
+                  <div className="flex justify-center mb-6">
+                    <Star className="w-20 h-20 text-yellow-400 fill-yellow-400 animate-pulse" />
+                  </div>
+                  <h1 className="text-5xl md:text-6xl text-gray-800 mb-4 drop-shadow-sm">신나는 청소 시간!</h1>
+                  <p className="text-xl text-gray-600 mb-8">다 함께 교실을 반짝반짝하게 만들어봐요 ✨</p>
+                  
+                  {/* 음악 설정 패널 */}
+                  <div className="mb-10 p-6 bg-gray-50 rounded-3xl border border-gray-200 shadow-inner text-left">
+                    <p className="text-xl text-gray-700 mb-4 text-center">🎵 우리 반 청소 음악 설정</p>
+                    
+                    <div className="flex flex-col gap-4">
+                        {/* 유튜브 검색 및 입력 영역 */}
+                        <div className="flex flex-col gap-2 relative">
+                            <div className="flex gap-2">
+                                <input 
+                                    type="text" 
+                                    placeholder="유튜브 링크 붙여넣기 또는 노래 제목 검색" 
+                                    value={youtubeSearchInput}
+                                    onChange={(e) => setYoutubeSearchInput(e.target.value)}
+                                    onKeyDown={(e) => e.key === 'Enter' && handleYoutubeSubmit()}
+                                    className="flex-1 px-4 py-3 rounded-xl border-2 border-gray-300 focus:border-red-400 outline-none font-sans text-sm shadow-sm"
+                                />
+                                <button 
+                                    onClick={handleYoutubeSubmit}
+                                    disabled={isSearching}
+                                    className={`bg-red-500 hover:bg-red-600 text-white px-5 rounded-xl flex items-center gap-2 transition shadow-sm whitespace-nowrap ${isSearching ? 'opacity-70 cursor-not-allowed' : ''}`}
+                                >
+                                    {isSearching ? <RefreshCw className="w-5 h-5 animate-spin" /> : <SearchIcon className="w-5 h-5" />}
+                                    검색/적용
+                                </button>
+                            </div>
+                            
+                            {/* 검색 결과 목록 드롭다운 */}
+                            {searchResults.length > 0 && (
+                                <div className="mt-2 border border-gray-200 rounded-xl overflow-hidden shadow-sm bg-white animate-fade-in-up absolute top-full left-0 w-full z-50 max-h-60 overflow-y-auto">
+                                    <div className="bg-gray-50 px-4 py-2 text-sm text-gray-500 font-bold border-b border-gray-200 flex justify-between items-center sticky top-0 z-10">
+                                        <span>🔍 검색 결과 (클릭하여 선택하세요)</span>
+                                        <button onClick={() => setSearchResults([])} className="text-gray-400 hover:text-gray-600">닫기 ✕</button>
+                                    </div>
+                                    {searchResults.map((result, idx) => (
+                                        <div 
+                                            key={idx} 
+                                            className="p-3 hover:bg-red-50 border-b border-gray-100 last:border-b-0 cursor-pointer flex items-center gap-4 transition bg-white"
+                                            onClick={() => applyYoutubeMusic(result.videoId, result.title)}
+                                        >
+                                            <div className="w-20 h-14 bg-gray-200 rounded-md flex-shrink-0 flex items-center justify-center overflow-hidden relative shadow-inner">
+                                                <img src={`https://img.youtube.com/vi/${result.videoId}/default.jpg`} className="absolute w-full h-auto object-cover" alt="썸네일" />
+                                            </div>
+                                            <div className="flex-1 text-sm text-gray-700 text-left font-sans leading-tight">
+                                                {result.title}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="flex items-center gap-4 my-1">
+                            <div className="h-px bg-gray-300 flex-1"></div>
+                            <span className="text-gray-400 text-sm">또는</span>
+                            <div className="h-px bg-gray-300 flex-1"></div>
+                        </div>
+
+                        {/* MP3 파일 업로드 */}
+                        <input type="file" accept="audio/*" onChange={handleFileUpload} ref={fileInputRef} className="hidden" />
+                        <button 
+                            onClick={() => { if (fileInputRef.current) fileInputRef.current.click(); }}
+                            className="flex items-center justify-center gap-2 w-full bg-white border-2 border-blue-400 text-blue-500 hover:bg-blue-50 py-3 px-6 rounded-xl transition shadow-sm"
+                        >
+                            <Music className="w-5 h-5" /> MP3 파일(내 컴퓨터) 선택하기
+                        </button>
+                    </div>
+
+                    {/* 현재 음악 상태 표시 */}
+                    <div className="mt-6 text-center">
+                        {musicMode !== 'default' ? (
+                          <div className="flex flex-col items-center gap-1">
+                            <p className="text-green-600 font-bold text-lg bg-green-100 px-4 py-1.5 rounded-full inline-flex items-center justify-center gap-2 w-full truncate">
+                                {musicMode === 'youtube' ? <YoutubeIcon className="w-5 h-5 text-red-500 flex-shrink-0"/> : <Music className="w-5 h-5 flex-shrink-0"/>}
+                                <span className="truncate">현재 음악: {musicName}</span>
+                            </p>
+                            <button onClick={handleResetMusic} className="text-sm text-gray-500 underline hover:text-gray-700 mt-2">
+                              초기화 (선생님 기본 배경음 사용)
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="text-gray-400 text-sm">설정하지 않으면 선생님의 기본 배경음이 재생됩니다.</p>
+                        )}
+                    </div>
+                  </div>
+
+                  <button onClick={() => setStarted(true)} className="bg-blue-400 hover:bg-blue-500 text-white text-3xl py-5 px-12 rounded-full shadow-lg transform transition hover:scale-105 hover:-translate-y-1 w-full">
+                    청소 시작하기 🚀
+                  </button>
+                </div>
+              )}
+
+              {/* --- 진행 화면 --- */}
+              {started && currentStep < steps.length && (
+                <div className="bg-white/90 backdrop-blur-md rounded-[3rem] p-8 md:p-12 shadow-2xl text-center max-w-3xl w-full border-4 border-white relative overflow-hidden mt-16 md:mt-0">
+                  <div className="absolute top-0 left-0 h-3 bg-gray-100 w-full">
+                    <div className="h-full bg-blue-400 transition-all duration-1000" style={{ width: `${((currentStep + 1) / steps.length) * 100}%` }}></div>
+                  </div>
+                  <div className="mt-4 mb-4">
+                    <span className="bg-white text-blue-500 px-6 py-2 rounded-full text-2xl font-bold shadow-sm border-2 border-blue-100">{currentStep + 1} / {steps.length} 단계</span>
+                  </div>
+                  <h2 className="text-4xl md:text-5xl text-gray-800 mt-8 mb-4 leading-tight">{steps[currentStep].title}</h2>
+                  <div className="text-7xl mb-8 animate-bounce">{steps[currentStep].emoji}</div>
+                  <div className="my-8 relative">
+                    <div className="text-8xl md:text-9xl font-bold text-gray-700 drop-shadow-md tracking-wider">{formatTime(timeLeft)}</div>
+                    <div className="w-full bg-gray-100 h-4 rounded-full mt-8 overflow-hidden">
+                      <div className="h-full bg-pink-400 transition-all duration-1000 rounded-full" style={{ width: `${(timeLeft / steps[currentStep].time) * 100}%` }}></div>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-center gap-6 mt-10">
+                    <button onClick={handlePrev} disabled={currentStep === 0} className={`p-4 rounded-full transition-transform hover:scale-110 shadow-md ${currentStep === 0 ? 'bg-gray-200 text-gray-400 cursor-not-allowed' : 'bg-white text-gray-700 hover:bg-gray-50'}`}>
+                      <SkipBack className="w-8 h-8 md:w-10 md:h-10" />
+                    </button>
+                    <button onClick={() => setIsPaused(!isPaused)} className="bg-yellow-400 hover:bg-yellow-500 text-white p-6 rounded-full shadow-lg transition-transform hover:scale-110">
+                      {isPaused ? <Play className="w-12 h-12 md:w-14 md:h-14 fill-white" /> : <Pause className="w-12 h-12 md:w-14 md:h-14 fill-white" />}
+                    </button>
+                    <button onClick={handleNext} className="p-4 rounded-full bg-white text-gray-700 hover:bg-gray-50 shadow-md transition-transform hover:scale-110">
+                      <SkipForward className="w-8 h-8 md:w-10 md:h-10" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* --- 완료 화면 --- */}
+              {started && currentStep >= steps.length && (
+                <div className="bg-white/95 backdrop-blur-md rounded-[3rem] p-12 shadow-2xl text-center max-w-2xl w-full border-4 border-green-200 animate-fade-in-up mt-16 md:mt-0">
+                  <div className="flex justify-center mb-8"><CheckCircle2 className="w-24 h-24 text-green-500" /></div>
+                  <h1 className="text-4xl md:text-5xl text-green-600 mb-8 leading-snug">우리 반을 깨끗하게 해줘서<br/>고마워! 💖</h1>
+                  <p className="text-3xl text-gray-700 mb-12 bg-green-50 p-6 rounded-2xl">점심 맛있게 먹고<br/>5교시 수업을 준비해주세요! 🍱</p>
+                  <button onClick={handleRestart} className="flex items-center justify-center gap-3 bg-gray-800 hover:bg-gray-900 text-white text-2xl py-4 px-10 rounded-full mx-auto shadow-xl transition transform hover:scale-105">
+                    <RefreshCw className="w-7 h-7" /> 처음부터 다시 하기
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
